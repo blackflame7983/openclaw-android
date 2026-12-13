@@ -629,3 +629,33 @@ if (fs.existsSync(_glibcLdso)) {
     }
   }
 })();
+
+// ─── worker_threads への glibc-compat.js 自動引き継ぎ ──────────
+// OpenClaw は env をサニタイズして Worker スレッドを起動するため NODE_OPTIONS が欠落し、
+// 子 Worker 側だけ /proc/self/ns/pid が ENOENT になって自身のリースを失うことがある。
+// custom env を渡す Worker 起動時にも本ファイルを NODE_OPTIONS へ自動補完する。
+(function _installWorkerCompatPropagation() {
+  try {
+    const _wt = require('worker_threads');
+    if (!_wt || typeof _wt.Worker !== 'function' || _wt.Worker.__oaCompatWrapped) return;
+    const _OrigWorker = _wt.Worker;
+    const _compatFile = __filename;
+    class _OaCompatWorker extends _OrigWorker {
+      constructor(filename, options) {
+        let opts = options;
+        if (opts && opts.env && typeof opts.env === 'object' && opts.env !== _wt.SHARE_ENV) {
+          const cur = typeof opts.env.NODE_OPTIONS === 'string' ? opts.env.NODE_OPTIONS : '';
+          if (!cur.includes('glibc-compat.js')) {
+            const nextEnv = Object.assign({}, opts.env, {
+              NODE_OPTIONS: (cur ? cur + ' ' : '') + '-r ' + _compatFile,
+            });
+            opts = Object.assign({}, opts, { env: nextEnv });
+          }
+        }
+        super(filename, opts);
+      }
+    }
+    _OaCompatWorker.__oaCompatWrapped = true;
+    _wt.Worker = _OaCompatWorker;
+  } catch {}
+})();
