@@ -2382,6 +2382,7 @@ if [ "${#SCAN_ROOTS[@]}" -gt 0 ]; then
         -e 'guarded synchronous file copy failed' -e 'classifyTempWorkspaceOwner' \
         -e 'SQLite staging ancestor must not allow another user to replace its child' \
         -e 'LINUX_STANDARD_DIRS' \
+        -e 'is writable by group or others and has no sticky bit' \
         -e "$B3_BODY_MARK" -e '/proc/self/ns/pid' \
         "${SCAN_ROOTS[@]}" > "$HARDLINK_LIST" 2>/dev/null || true
 fi
@@ -2474,6 +2475,10 @@ const STAGING_ANCESTOR_DONE = /__oaTermuxSystemDir/;
 // ---- F5c: resolve-system-bin の信頼済みシステムディレクトリへ Termux $PREFIX/bin を追加（openssl 等の解決用）
 const SNAP_BIN_OLD = /([\w$]+)\.push\((["'`])\/snap\/bin\2\)/;
 const SNAP_BIN_DONE = /__oaTermuxBinDir/;
+
+// ---- F5d: tmp-openclaw-dir / 各種 worker の親ディレクトリ group-writable 検証で Android システム階層を許可
+const WRITABLE_ANCESTOR_OLD = /([\w$]+\.purpose\s*!==\s*(["'`])worker\2\s*&&\s*[\w$]+\?\.includes\(([\w$]+)\)\s*&&\s*([\w$]+)\.isDirectory\(\)\s*&&\s*!\4\.isSymbolicLink\(\))/;
+const WRITABLE_ANCESTOR_DONE = /__oaTermuxWritableAncestor/;
 
 // ---- F4: the pid namespace inode of the gateway lock (OpenClaw 2026.10; see the header)
 const NS_OLD = /(?<!return )\b([\w$]+)\.statSync\((["'`])\/proc\/self\/ns\/pid\2, \{ bigint: (?:true|!0) \}\)\.ino\.toString\(\)/;
@@ -2699,6 +2704,18 @@ for (const file of [...candidates].sort()) {
         );
         patched++;
         console.log((CHECK ? 'TODO ' : 'PATCHED ') + r + ' (resolve-system-bin: add Termux PREFIX/bin)');
+      }
+    }
+    // F5d: 親ディレクトリ group-writable (sticky bit なし) 検証で Android の 0771 システム階層を許可
+    if (s.includes('is writable by group or others and has no sticky bit')) {
+      if (WRITABLE_ANCESTOR_DONE.test(s)) {
+        already++;
+      } else if (WRITABLE_ANCESTOR_OLD.test(s)) {
+        s = s.replace(new RegExp(WRITABLE_ANCESTOR_OLD.source, 'g'),
+          '(/* __oaTermuxWritableAncestor */ $1||(((process.env.PREFIX||"").includes("com.termux")||(process.execPath||"").includes("com.termux"))&&($3==="/data"||$3==="/data/data"||$3==="/data/user"||$3==="/data/user/0"||$3==="/data/data/com.termux/files"||$3==="/data/user/0/com.termux/files")&&$4.isDirectory()&&!$4.isSymbolicLink()&&($4.mode&2)===0))'
+        );
+        patched++;
+        console.log((CHECK ? 'TODO ' : 'PATCHED ') + r + ' (writable-ancestor: Android 0771 system dirs allowed)');
       }
     }
     // F4
