@@ -27,8 +27,8 @@ BIN_DIR="$OCA_DIR/bin"
 # Same keys and values as platforms/openclaw/config.env (the SSOT). This script
 # runs as a single file and does not read config.env; .githooks/pre-commit
 # checks that these lines match it. Bump both files together.
-PLATFORM_NPM_PACKAGE_VERSION="2026.10.2"
-PLATFORM_NODE_VERSION="24.21.0"
+PLATFORM_NPM_PACKAGE_VERSION="2026.12.10"
+PLATFORM_NODE_VERSION="24.24.0"
 NODE_VERSION="$PLATFORM_NODE_VERSION"
 
 GLIBC_LDSO="$PREFIX/glibc/lib/ld-linux-aarch64.so.1"
@@ -474,7 +474,7 @@ oa_gpgv_detached() { _oa_gpgv "" "$1" "$2" "$3"; }
 # ─── end gpgv signature helpers ───────────────
 
 # ─── GitHub mirror fallback (for China/restricted networks) ──
-REPO_BASE_ORIGIN="https://raw.githubusercontent.com/AidanPark/openclaw-android/main"
+REPO_BASE_ORIGIN="https://raw.githubusercontent.com/blackflame7983/openclaw-android/main"
 REPO_BASE="$REPO_BASE_ORIGIN"
 resolve_repo_base() {
     if curl -sI --connect-timeout 3 "$REPO_BASE_ORIGIN/oa.sh" >/dev/null 2>&1; then
@@ -2379,6 +2379,9 @@ if [ "${#SCAN_ROOTS[@]}" -gt 0 ]; then
         -e 'HARDLINK_FALLBACK_CODES' -e 'NATIVE_COPY_FALLBACK_CODES' \
         -e 'function moveMigrationArtifact(' -e '__oaMoveMigrationArtifactOrig' \
         -e 'function createNativeCopyFile' -e 'function assertNativeCopyCompleted' \
+        -e 'guarded synchronous file copy failed' -e 'classifyTempWorkspaceOwner' \
+        -e 'SQLite staging ancestor must not allow another user to replace its child' \
+        -e 'LINUX_STANDARD_DIRS' \
         -e "$B3_BODY_MARK" -e '/proc/self/ns/pid' \
         "${SCAN_ROOTS[@]}" > "$HARDLINK_LIST" 2>/dev/null || true
 fi
@@ -2444,11 +2447,33 @@ function addEacces(text, name) {
 // format the list differently, so whitespace is not part of the pattern). The list is edited only in a file that
 // has the ENOTSUP-only fallback (fs-safe 0.21 and 0.24 alike; the code sets of F1 are a separate thing: they
 // decide the hard link and the clone step, this decides what the plain-copy fallback itself accepts).
-const NF_OLD = /code === "ENOTSUP"( && input\.clone !== "always")/;
-const NF_DONE = /code === "ENOTSUP" \|\| code === "EACCES"\) && input\.clone !== "always"/;
-const NL_OLD = /(\[\s*"ENOTSUP",\s*"EOPNOTSUPP",\s*"ENOSYS",\s*"EXDEV",\s*"EINVAL")(\s*\]\.includes\(copied\.errorCode\))/;
-const NL_DONE = /"EINVAL",\s*"EACCES"\s*\]\.includes\(copied\.errorCode\)/;
+const NF_OLD = /([\w$]+)\s*===\s*(["'`])ENOTSUP\2(\s*&&\s*[\w$]+\.clone\s*!==\s*\2always\2)/;
+const NF_DONE = /[\w$]+\s*===\s*(["'`])ENOTSUP\1\s*\|\|\s*[\w$]+\s*===\s*\1EACCES\1\)\s*&&\s*[\w$]+\.clone\s*!==\s*\1always\1/;
+const NL_OLD = /(\[\s*(["'`])ENOTSUP\2,\s*\2EOPNOTSUPP\2,\s*\2ENOSYS\2,\s*\2EXDEV\2,\s*\2EINVAL\2)(\s*\]\.includes\([\w$]+\.errorCode\))/;
+const NL_DONE = /(["'`])EINVAL\1,\s*\1EACCES\1\s*\]\.includes\([\w$]+\.errorCode\)/;
 const NATIVE_COPY_DEF = /function createNativeCopyFile\w*\(/;
+
+// ---- F1d: Termux では FICLONE が EACCES になるため、同期・非同期コピーの clone:"auto" を "never" 化し、
+//           copy-root-file-sync.js の FICLONE EACCES を unsupported-platform 扱いへ揃える
+const SYNC_CLONE_ERR_OLD = /(\[\s*"ENOTSUP",\s*"EOPNOTSUPP",\s*"ENOSYS",\s*"EXDEV",\s*"EINVAL"\s*\]\.includes\(code \?\? ""\))(\s*\?\s*"unsupported-platform")/;
+const SYNC_CLONE_ERR_DONE = /startsWith\("FICLONE:"\)/;
+const SYNC_NATIVE_CALL_OLD = /copied = nativeCopy\(opened\.fd, parent\.fd, path\.basename\(target\.path\), clone, maxBytes !== undefined && Number\.isFinite\(maxBytes\) \? maxBytes : undefined\);/;
+const SYNC_NATIVE_CALL_DONE = /effectiveClone = clone === "auto"/;
+const ASYNC_NATIVE_CALL_OLD = /return await ([\w$]+)\.copyFileExclusive\(([\w$]+)\.handle\.fd,\s*([\w$]+),\s*([\w$]+),\s*\2\.clone,/;
+const ASYNC_NATIVE_CALL_DONE = /__oaTermuxClone/;
+
+// ---- F5a: @openclaw/fs-safe 0.28+ の Android 所有者・親グループ例外を glibc Node (linux) でも有効化
+const ANDROID_PLAT_OLD = /process\.platform (===|!==) "android"/g;
+const ANDROID_PLAT_DONE = /__oaIsAndroidTermux/;
+
+// ---- F5b: local-repository-*.mjs の SQLite staging 親ディレクトリ検証で Android システム階層を許可
+const STAGING_ANCESTOR_MIN_OLD = /const ([\w$]+)=\(([\w$]+)\.mode&18\)!==0;const ([\w$]+)=\2\.uid!==([\w$]+)&&\2\.uid!==0;const ([\w$]+)=\2\.uid===\4\|\|\2\.uid===0;const ([\w$]+)=\(\2\.mode&512\)!==0&&\5&&Number\(([\w$]+)\.uid\)===\4;if\(\3\|\|\1&&!\6\)throw new Error\(`SQLite staging ancestor must not allow another user to replace its child: \$\{([\w$]+)\}`\);/;
+const STAGING_ANCESTOR_PRETTY_OLD = /const writableByOtherUsers = \(currentIdentity\.mode & 18\) !== 0;\s*const ownerCanReplaceChild = currentIdentity\.uid !== uid && currentIdentity\.uid !== 0;\s*const stickyOwnerIsTrusted = currentIdentity\.uid === uid \|\| currentIdentity\.uid === 0;\s*const stickyProtectsChild = \(currentIdentity\.mode & 512\) !== 0 && stickyOwnerIsTrusted && Number\(childIdentity\.uid\) === uid;\s*if \(ownerCanReplaceChild \|\| writableByOtherUsers && !stickyProtectsChild\) throw new Error\(`SQLite staging ancestor must not allow another user to replace its child: \$\{currentPath\}`\);/;
+const STAGING_ANCESTOR_DONE = /__oaTermuxSystemDir/;
+
+// ---- F5c: resolve-system-bin の信頼済みシステムディレクトリへ Termux $PREFIX/bin を追加（openssl 等の解決用）
+const SNAP_BIN_OLD = /([\w$]+)\.push\((["'`])\/snap\/bin\2\)/;
+const SNAP_BIN_DONE = /__oaTermuxBinDir/;
 
 // ---- F4: the pid namespace inode of the gateway lock (OpenClaw 2026.10; see the header)
 const NS_OLD = /(?<!return )\b([\w$]+)\.statSync\((["'`])\/proc\/self\/ns\/pid\2, \{ bigint: (?:true|!0) \}\)\.ino\.toString\(\)/;
@@ -2460,20 +2485,21 @@ const NATIVE_LIST_DEF = /function assertNativeCopyCompleted\w*\(/;
 const B3_MARK = '__oaMoveMigrationArtifactOrig';
 const B3_DEF = /async function moveMigrationArtifact\(/;
 function b3Helper(requireSync, syncDir) {
-  return `/* B3_SESSION_ARCHIVE_PATCH v2 (OpenClaw on Android): hard links are refused, archive by rename */
-async function __oaMoveByRename(sourcePath, targetPath, expected, onPublished, publishSourceRemoval) {
+  return `/* B3_SESSION_ARCHIVE_PATCH v3 (OpenClaw on Android): hard links are refused, archive by rename */
+async function __oaMoveByRename(sourcePath, targetPath, expected, onPublished, publishSourceRemoval, extraArg) {
+	const readId = (p) => extraArg === undefined ? readMigrationArtifactIdentity(p) : readMigrationArtifactIdentity(p, 1n, void 0, extraArg);
 	const sourceThere = !!fs.lstatSync(sourcePath, { bigint: true, throwIfNoEntry: false });
 	const targetThere = !!fs.lstatSync(targetPath, { bigint: true, throwIfNoEntry: false });
 	if (sourceThere && targetThere) throw new Error("artifact archive path already exists");
 	let movedHere = false;
 	if (sourceThere) {
-		if (!sameMigrationArtifact(readMigrationArtifactIdentity(sourcePath), expected)) throw new Error("artifact changed before publication");
+		if (!sameMigrationArtifact(readId(sourcePath), expected)) throw new Error("artifact changed before publication");
 		fs.renameSync(sourcePath, targetPath);
 		movedHere = true;
 	}
 	${requireSync}(await ${syncDir}(path.dirname(targetPath)), "Recovery artifact publication");
 	const verifyMoved = () => {
-		if (fs.lstatSync(sourcePath, { bigint: true, throwIfNoEntry: false }) || !sameMigrationArtifact(readMigrationArtifactIdentity(targetPath), expected)) throw new Error("artifact changed during publication");
+		if (fs.lstatSync(sourcePath, { bigint: true, throwIfNoEntry: false }) || !sameMigrationArtifact(readId(targetPath), expected)) throw new Error("artifact changed during publication");
 	};
 	let published = false;
 	const removeSource = () => {
@@ -2487,7 +2513,6 @@ async function __oaMoveByRename(sourcePath, targetPath, expected, onPublished, p
 	};
 	let retainedSource = false;
 	const retainSource = () => {
-		// as in OpenClaw's own code: a publication made by an earlier run cannot be discarded
 		if (!movedHere) throw new Error("Cannot discard a recovery publication created by an earlier run.");
 		verifyMoved();
 		fs.renameSync(targetPath, sourcePath);
@@ -2497,11 +2522,9 @@ async function __oaMoveByRename(sourcePath, targetPath, expected, onPublished, p
 		if (publishSourceRemoval) publishSourceRemoval(removeSource, retainSource);
 		else removeSource();
 	} catch (error) {
-		// failed before the move was final: put the file back under its own name (OpenClaw's own code
-		// keeps both names then), so that a rerun sees the same state as after a refused hard link
 		if (movedHere && !published && !retainedSource) {
 			try {
-				if (!fs.lstatSync(sourcePath, { bigint: true, throwIfNoEntry: false }) && sameMigrationArtifact(readMigrationArtifactIdentity(targetPath), expected)) fs.renameSync(targetPath, sourcePath);
+				if (!fs.lstatSync(sourcePath, { bigint: true, throwIfNoEntry: false }) && sameMigrationArtifact(readId(targetPath), expected)) fs.renameSync(targetPath, sourcePath);
 			} catch (restoreError) { /* keep the original error */ }
 		}
 		throw error;
@@ -2509,24 +2532,22 @@ async function __oaMoveByRename(sourcePath, targetPath, expected, onPublished, p
 		if (retainedSource) ${requireSync}(await ${syncDir}(path.dirname(targetPath)), "Recovery artifact deferral");
 	}
 	${requireSync}(await ${syncDir}(path.dirname(sourcePath)), "Recovery artifact source");
-	if (!sameMigrationArtifact(readMigrationArtifactIdentity(targetPath), expected)) throw new Error("artifact changed during publication");
+	if (!sameMigrationArtifact(readId(targetPath), expected)) throw new Error("artifact changed during publication");
 }
-async function moveMigrationArtifact(sourcePath, targetPath, expected, onPublished, publishSourceRemoval) {
+async function moveMigrationArtifact(sourcePath, targetPath, expected, onPublished, publishSourceRemoval, extraArg) {
 	const missing = (p) => !fs.lstatSync(p, { bigint: true, throwIfNoEntry: false });
-	// an interrupted rename-based move: the source is gone, the archive copy is there
-	if (missing(sourcePath) && !missing(targetPath)) return __oaMoveByRename(sourcePath, targetPath, expected, onPublished, publishSourceRemoval);
+	if (missing(sourcePath) && !missing(targetPath)) return __oaMoveByRename(sourcePath, targetPath, expected, onPublished, publishSourceRemoval, extraArg);
 	try {
-		return await ${B3_MARK}(sourcePath, targetPath, expected, onPublished, publishSourceRemoval);
+		return await ${B3_MARK}(sourcePath, targetPath, expected, onPublished, publishSourceRemoval, extraArg);
 	} catch (error) {
-		// only a refused hard link (the codes of the B2 fallback list), before anything was published
-		if (error && ["EACCES", "EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(error.code) && !missing(sourcePath) && missing(targetPath)) return __oaMoveByRename(sourcePath, targetPath, expected, onPublished, publishSourceRemoval);
+		if (error && ["EACCES", "EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(error.code) && !missing(sourcePath) && missing(targetPath)) return __oaMoveByRename(sourcePath, targetPath, expected, onPublished, publishSourceRemoval, extraArg);
 		throw error;
 	}
 }
 `;
 }
 const B3_TAG = '/* B3_SESSION_ARCHIVE_PATCH';
-const B3_TAG_CURRENT = B3_TAG + ' v2 ';
+const B3_TAG_CURRENT = B3_TAG + ' v3 ';
 const B3_HELPER_NAMES = /([\w$]+)\(await ([\w$]+)\(path\.dirname\(/;
 // A bundle with a second, unwrapped definition would pass on the marker alone: count them (the wrapper is the one)
 const b3Defs = (t) => t.split(B3_DEF).length - 1;
@@ -2584,7 +2605,7 @@ for (const file of [...candidates].sort()) {
     // F1c
     const nfOld = NF_OLD.test(s), nfDone = NF_DONE.test(s);
     if (nfOld) {
-      s = s.replace(new RegExp(NF_OLD.source, 'g'), '(code === "ENOTSUP" || code === "EACCES")$1');
+      s = s.replace(new RegExp(NF_OLD.source, 'g'), '($1 === $2ENOTSUP$2 || $1 === $2EACCES$2)$3');
       found.classifier++; patched++;
       console.log((CHECK ? 'TODO ' : 'PATCHED ') + r + ' (native copy: EACCES falls back to a plain copy)');
     } else if (nfDone) {
@@ -2592,18 +2613,94 @@ for (const file of [...candidates].sort()) {
     }
     if (nfOld || nfDone) {
       if (NL_OLD.test(s)) {
-        s = s.replace(new RegExp(NL_OLD.source, 'g'), '$1, "EACCES"$2');
+        s = s.replace(new RegExp(NL_OLD.source, 'g'), '$1, $2EACCES$2$3');
         patched++; console.log((CHECK ? 'TODO ' : 'PATCHED ') + r + ' (native copy: EACCES is a "not supported" code)');
       } else if (NL_DONE.test(s)) {
         already++;
       } else if (NATIVE_LIST_DEF.test(s)) {
         console.log('NOMATCH ' + r + ' (native copy: list of "not supported" codes)'); problems++;
       }
+      if (ASYNC_NATIVE_CALL_OLD.test(s)) {
+        s = s.replace(new RegExp(ASYNC_NATIVE_CALL_OLD.source, 'g'), 'return await $1.copyFileExclusive($2.handle.fd,$3,$4,(/* __oaTermuxClone */ $2.clone==="auto"&&((process.env.PREFIX||"").includes("com.termux")||(process.execPath||"").includes("com.termux"))?"never":$2.clone),');
+        patched++; console.log((CHECK ? 'TODO ' : 'PATCHED ') + r + ' (native async copy: Termux auto -> never)');
+      } else if (ASYNC_NATIVE_CALL_DONE.test(s)) {
+        already++;
+      }
     } else if (NATIVE_COPY_DEF.test(s) && !/\bNATIVE_COPY_FALLBACK_CODES\s*=/.test(s)) {
       // defines the native copy, but neither in the 0.21 shape (a code set, handled by F1) nor in the 0.24 shape
       console.log('NOMATCH ' + r + ' (native copy fallback in a form the patch does not know)'); problems++;
     }
+    // F1d: copy-root-file-sync.js の FICLONE EACCES & Termux auto -> never
+    if (s.includes('guarded synchronous file copy failed')) {
+      if (SYNC_CLONE_ERR_DONE.test(s)) {
+        found.classifier++; already++;
+      } else if (SYNC_CLONE_ERR_OLD.test(s)) {
+        s = s.replace(SYNC_CLONE_ERR_OLD, '($1 || (code === "EACCES" && String(error?.message ?? "").startsWith("FICLONE:")))$2');
+        found.classifier++; patched++;
+        console.log((CHECK ? 'TODO ' : 'PATCHED ') + r + ' (sync copy: FICLONE EACCES -> unsupported-platform)');
+      }
+      if (SYNC_NATIVE_CALL_DONE.test(s)) {
+        already++;
+      } else if (SYNC_NATIVE_CALL_OLD.test(s)) {
+        s = s.replace(SYNC_NATIVE_CALL_OLD, 'const effectiveClone = clone === "auto" && ((process.env.PREFIX || "").includes("com.termux") || (process.execPath || "").includes("com.termux")) ? "never" : clone;\n            copied = nativeCopy(opened.fd, parent.fd, path.basename(target.path), effectiveClone, maxBytes !== undefined && Number.isFinite(maxBytes) ? maxBytes : undefined);');
+        patched++;
+        console.log((CHECK ? 'TODO ' : 'PATCHED ') + r + ' (sync copy: Termux auto -> never)');
+      }
+    }
     if (inFsSafe && found.classifier > classifierBefore) found.fssafe++;
+    // F5a: temp-workspace-ownership.js で Android 判定を Termux glibc Node にも拡張
+    if (s.includes('classifyTempWorkspaceOwner')) {
+      if (ANDROID_PLAT_DONE.test(s)) {
+        already++;
+      } else if (/process\.platform (===|!==) "android"/.test(s)) {
+        const helper = 'const __oaIsAndroidTermux = () => process.platform === "android" || (process.env.PREFIX || "").includes("com.termux") || (process.execPath || "").includes("com.termux");\n';
+        s = helper + s.replace(ANDROID_PLAT_OLD, (_, op) => op === '===' ? '__oaIsAndroidTermux()' : '!__oaIsAndroidTermux()');
+        patched++;
+        console.log((CHECK ? 'TODO ' : 'PATCHED ') + r + ' (temp-workspace-ownership: Android/Termux platform check)');
+      }
+    }
+    // F5b: local-repository-*.mjs の SQLite staging 親ディレクトリ検証で Android システム階層を許可
+    if (s.includes('SQLite staging ancestor must not allow another user to replace its child:')) {
+      if (STAGING_ANCESTOR_DONE.test(s)) {
+        already++;
+      } else if (STAGING_ANCESTOR_MIN_OLD.test(s)) {
+        s = s.replace(STAGING_ANCESTOR_MIN_OLD, (_, vW, vId, vOwn, vUid, vStOwn, vStProt, vChild, vPath) =>
+          `const __oaTermuxEnv=(process.env.PREFIX||"").includes("com.termux")||(process.execPath||"").includes("com.termux");` +
+          `const __oaTermuxSystemDir=__oaTermuxEnv&&(${vPath}==="/data"||${vPath}==="/data/data"||${vPath}==="/data/user"||${vPath}==="/data/user/0"||${vPath}==="/data/data/com.termux/files"||${vPath}==="/data/user/0/com.termux/files");` +
+          `const ${vW}=__oaTermuxSystemDir?(${vId}.mode&2)!==0:(${vId}.mode&18)!==0;` +
+          `const ${vOwn}=${vId}.uid!==${vUid}&&${vId}.uid!==0&&!(__oaTermuxSystemDir&&${vId}.uid===1000);` +
+          `const ${vStOwn}=${vId}.uid===${vUid}||${vId}.uid===0;` +
+          `const ${vStProt}=(${vId}.mode&512)!==0&&${vStOwn}&&Number(${vChild}.uid)===${vUid};` +
+          `if(${vOwn}||${vW}&&!${vStProt})throw new Error(\`SQLite staging ancestor must not allow another user to replace its child: \${${vPath}}\`);`
+        );
+        patched++;
+        console.log((CHECK ? 'TODO ' : 'PATCHED ') + r + ' (SQLite staging ancestor: Android system dirs allowed)');
+      } else if (STAGING_ANCESTOR_PRETTY_OLD.test(s)) {
+        s = s.replace(STAGING_ANCESTOR_PRETTY_OLD,
+          `const __oaTermuxEnv = (process.env.PREFIX || "").includes("com.termux") || (process.execPath || "").includes("com.termux");\n` +
+          `\t\tconst __oaTermuxSystemDir = __oaTermuxEnv && (currentPath === "/data" || currentPath === "/data/data" || currentPath === "/data/user" || currentPath === "/data/user/0" || currentPath === "/data/data/com.termux/files" || currentPath === "/data/user/0/com.termux/files");\n` +
+          `\t\tconst writableByOtherUsers = __oaTermuxSystemDir ? (currentIdentity.mode & 2) !== 0 : (currentIdentity.mode & 18) !== 0;\n` +
+          `\t\tconst ownerCanReplaceChild = currentIdentity.uid !== uid && currentIdentity.uid !== 0 && !(__oaTermuxSystemDir && currentIdentity.uid === 1000);\n` +
+          `\t\tconst stickyOwnerIsTrusted = currentIdentity.uid === uid || currentIdentity.uid === 0;\n` +
+          `\t\tconst stickyProtectsChild = (currentIdentity.mode & 512) !== 0 && stickyOwnerIsTrusted && Number(childIdentity.uid) === uid;\n` +
+          `\t\tif (ownerCanReplaceChild || writableByOtherUsers && !stickyProtectsChild) throw new Error(\`SQLite staging ancestor must not allow another user to replace its child: \${currentPath}\`);`
+        );
+        patched++;
+        console.log((CHECK ? 'TODO ' : 'PATCHED ') + r + ' (SQLite staging ancestor: Android system dirs allowed)');
+      }
+    }
+    // F5c: resolve-system-bin の信頼済みパスに Termux $PREFIX/bin を追加
+    if (s.includes('LINUX_STANDARD_DIRS')) {
+      if (SNAP_BIN_DONE.test(s)) {
+        already++;
+      } else if (SNAP_BIN_OLD.test(s)) {
+        s = s.replace(SNAP_BIN_OLD, (_, vDirs, q) =>
+          `${vDirs}.push(${q}/snap/bin${q});const __oaTermuxBinDir=(process.env.PREFIX||"/data/data/com.termux/files/usr")+"/bin";if(fs.existsSync(__oaTermuxBinDir))${vDirs}.push(__oaTermuxBinDir)`
+        );
+        patched++;
+        console.log((CHECK ? 'TODO ' : 'PATCHED ') + r + ' (resolve-system-bin: add Termux PREFIX/bin)');
+      }
+    }
     // F4
     if (s.includes('/proc/self/ns/pid')) {
       if (NS_DONE.test(s) && !NS_OLD.test(s)) {
@@ -2611,17 +2708,19 @@ for (const file of [...candidates].sort()) {
       } else if (NS_OLD.test(s)) {
         s = s.replace(new RegExp(NS_OLD.source, 'g'), (m, o, q) => '(() => { try { return ' + o + '.statSync(' + q + '/proc/self/ns/pid' + q + ', { bigint: true }).ino.toString(); } catch { return "unavailable"; } })()');
         patched++; console.log((CHECK ? 'TODO ' : 'PATCHED ') + r + ' (gateway lock: pid namespace unavailable on Android)');
-      } else if (NS_DEF.test(s)) {
+      } else if (NS_DEF.test(s) && !s.includes('readlinkSync')) {
         console.log('NOMATCH ' + r + ' (gateway lock pid namespace in a form the patch does not know)'); problems++;
       }
     }
-    // F1b
+    // F1b (pretty double-quotes と minified backticks の両方に対応)
     if (backupFiles.has(file)) {
-      const n = s.split('strategy: "link-required"').length - 1;
+      const reLR = /strategy:\s*(["'`])link-required\1/g;
+      const matches = s.match(reLR);
+      const n = matches ? matches.length : 0;
       found.backup++;
       if (n === 0) { already++; }
       else {
-        s = s.split('strategy: "link-required"').join('strategy: "link-or-copy"');
+        s = s.replace(reLR, 'strategy:$1link-or-copy$1');
         patched++; console.log((CHECK ? 'TODO ' : 'PATCHED ') + r + ' (' + n + ' link-required -> link-or-copy)');
       }
     }

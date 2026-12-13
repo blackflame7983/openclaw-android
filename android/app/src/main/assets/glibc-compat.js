@@ -581,3 +581,51 @@ if (fs.existsSync(_glibcLdso)) {
     return _origExecFileSync.call(_cp, file, args, options);
   };
 }
+
+// ─── /proc/self/ns/pid フォールバック ──────────────────────────
+// Android のアプリサンドボックスでは /proc/self/ns/pid が ENOENT/EACCES になる。
+// OpenClaw 2026.12 系は readlinkSync / fs.promises.readlink で PID 名前空間を読むため、
+// 失敗時のみ同一端末内で一貫したダミー値 'pid:[0]' を返す。
+(function _installProcNsPidFallback() {
+  const _NS_TARGET = '/proc/self/ns/pid';
+  const _NS_FALLBACK = 'pid:[0]';
+  const _isNsTarget = (p) => (typeof p === 'string' ? p : String(p)) === _NS_TARGET;
+  const _isAndroidDenied = (err) =>
+    err && (err.code === 'ENOENT' || err.code === 'EACCES' || err.code === 'EPERM');
+
+  if (typeof fs.readlinkSync === 'function') {
+    const _origReadlinkSync = fs.readlinkSync;
+    fs.readlinkSync = function readlinkSync(p, options) {
+      try {
+        return _origReadlinkSync.call(fs, p, options);
+      } catch (err) {
+        if (_isNsTarget(p) && _isAndroidDenied(err)) {
+          return options && (options === 'buffer' || options.encoding === 'buffer')
+            ? Buffer.from(_NS_FALLBACK)
+            : _NS_FALLBACK;
+        }
+        throw err;
+      }
+    };
+  }
+
+  for (const _fsp of [fs.promises, (() => { try { return require('fs/promises'); } catch { return null; } })()]) {
+    if (_fsp && typeof _fsp.readlink === 'function' && !_fsp.readlink.__oaNsPidPatched) {
+      const _origReadlink = _fsp.readlink;
+      const _wrapped = async function readlink(p, options) {
+        try {
+          return await _origReadlink.call(_fsp, p, options);
+        } catch (err) {
+          if (_isNsTarget(p) && _isAndroidDenied(err)) {
+            return options && (options === 'buffer' || options.encoding === 'buffer')
+              ? Buffer.from(_NS_FALLBACK)
+              : _NS_FALLBACK;
+          }
+          throw err;
+        }
+      };
+      _wrapped.__oaNsPidPatched = true;
+      _fsp.readlink = _wrapped;
+    }
+  }
+})();

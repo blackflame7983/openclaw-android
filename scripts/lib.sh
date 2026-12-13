@@ -14,11 +14,11 @@ NC='\033[0m'
 PROJECT_DIR="$HOME/.openclaw-android"
 BIN_DIR="$PROJECT_DIR/bin"
 PLATFORM_MARKER="$PROJECT_DIR/.platform"
-REPO_BASE_ORIGIN="https://raw.githubusercontent.com/AidanPark/openclaw-android/main"
+REPO_BASE_ORIGIN="https://raw.githubusercontent.com/blackflame7983/openclaw-android/main"
 REPO_BASE_MIRRORS=(
-    "https://ghfast.top/https://raw.githubusercontent.com/AidanPark/openclaw-android/main"
-    "https://ghproxy.net/https://raw.githubusercontent.com/AidanPark/openclaw-android/main"
-    "https://mirror.ghproxy.com/https://raw.githubusercontent.com/AidanPark/openclaw-android/main"
+    "https://ghfast.top/https://raw.githubusercontent.com/blackflame7983/openclaw-android/main"
+    "https://ghproxy.net/https://raw.githubusercontent.com/blackflame7983/openclaw-android/main"
+    "https://mirror.ghproxy.com/https://raw.githubusercontent.com/blackflame7983/openclaw-android/main"
 )
 NPM_REGISTRY_ORIGIN="https://registry.npmjs.org/"
 NPM_REGISTRY_MIRROR="https://registry.npmmirror.com/"
@@ -83,7 +83,7 @@ REPO_BASE="$REPO_BASE_ORIGIN"
 
 BASHRC_MARKER_START="# >>> OpenClaw on Android >>>"
 BASHRC_MARKER_END="# <<< OpenClaw on Android <<<"
-OA_VERSION="1.3.4"
+OA_VERSION="1.4.0"
 
 # ── Platform detection ──
 # 1. Explicit marker file (new install and after first update)

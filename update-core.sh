@@ -9,7 +9,7 @@ NC='\033[0m'
 
 PROJECT_DIR="$HOME/.openclaw-android"
 PLATFORM_MARKER="$PROJECT_DIR/.platform"
-OA_VERSION="1.3.4"
+OA_VERSION="1.4.0"
 # Marks this updater as the current protocol for the scripts it runs from the downloaded copy
 # (install-nodejs.sh and platforms/*/update.sh refuse a version change without it: a cached older
 # update-core.sh must not combine with a newer download).
@@ -269,7 +269,7 @@ fi
 command -v resolve_npm_registry >/dev/null 2>&1 && resolve_npm_registry || true
 
 # Define REPO_TARBALL after sourcing lib.sh to prevent old installs from overwriting it
-REPO_TARBALL="https://github.com/AidanPark/openclaw-android/archive/refs/heads/main.tar.gz"
+REPO_TARBALL="https://github.com/blackflame7983/openclaw-android/archive/refs/heads/main.tar.gz"
 
 if ! declare -f detect_platform &>/dev/null; then
     detect_platform() {

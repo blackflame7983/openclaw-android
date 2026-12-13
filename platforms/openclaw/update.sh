@@ -408,8 +408,10 @@ elif [ "$OC_HEALTH_RC" -ne 0 ]; then
     elif [ -n "${OA_PRE_UPDATE_BACKUP:-}" ] && [ -f "$OA_PRE_UPDATE_BACKUP" ] \
         && [ "${OA_SKIP_AUTO_DOCTOR:-0}" != 1 ]; then
         echo "Migrating your OpenClaw data for $PIN_VER (a backup was saved at $OA_PRE_UPDATE_BACKUP)..."
+        # 大容量 SQLite DB 移行で 120 秒を超過するため、タイムアウトを環境変数で変更可能にする（既定 1200 秒）
+        OC_DOCTOR_TIMEOUT="${OA_DOCTOR_TIMEOUT:-1200}"
         OC_DOCTOR_RC=0
-        OC_DOCTOR_OUT=$(timeout 120 openclaw doctor --fix --non-interactive < /dev/null 2>&1) || OC_DOCTOR_RC=$?
+        OC_DOCTOR_OUT=$(OPENCLAW_SERVICE_REPAIR_POLICY=external timeout "$OC_DOCTOR_TIMEOUT" openclaw doctor --fix --non-interactive < /dev/null 2>&1) || OC_DOCTOR_RC=$?
         # Node now and then dies at start-up with an OpenSSL configuration error (seen on the
         # emulator, cause unknown); the same command works a moment later: try once more.
         if [ "$OC_DOCTOR_RC" -ne 0 ] && [ "$OC_DOCTOR_RC" -ne 124 ] \
@@ -417,7 +419,7 @@ elif [ "$OC_HEALTH_RC" -ne 0 ]; then
             echo "  Node stopped at start-up (OpenSSL configuration error); trying the migration once more..."
             sleep 2
             OC_DOCTOR_RC=0
-            OC_DOCTOR_OUT=$(timeout 120 openclaw doctor --fix --non-interactive < /dev/null 2>&1) || OC_DOCTOR_RC=$?
+            OC_DOCTOR_OUT=$(OPENCLAW_SERVICE_REPAIR_POLICY=external timeout "$OC_DOCTOR_TIMEOUT" openclaw doctor --fix --non-interactive < /dev/null 2>&1) || OC_DOCTOR_RC=$?
         fi
         OC_RECHECK_RC=0
         [ "$OC_DOCTOR_RC" -ne 0 ] || oc_health_check || OC_RECHECK_RC=$?
@@ -433,7 +435,7 @@ elif [ "$OC_HEALTH_RC" -ne 0 ]; then
         else
             if [ "$OC_DOCTOR_RC" -eq 124 ]; then
                 oa_note reason=migration_timeout changed=true healthy=false
-                echo -e "${RED}[FAIL]${NC} The data migration did not finish within 2 minutes."
+                echo -e "${RED}[FAIL]${NC} The data migration did not finish within ${OC_DOCTOR_TIMEOUT}s."
             elif [ "$OC_DOCTOR_RC" -ne 0 ]; then
                 oa_note reason=migration_failed changed=true healthy=false
                 echo -e "${RED}[FAIL]${NC} The data migration did not succeed (exit code $OC_DOCTOR_RC):"
