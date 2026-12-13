@@ -196,16 +196,16 @@ const NL_DONE = /(["'`])EINVAL\1,\s*\1EACCES\1\s*\]\.includes\([\w$]+\.errorCode
 const NATIVE_COPY_DEF = /function createNativeCopyFile\w*\(/;
 
 // ---- F1d: Termux では FICLONE が EACCES になるため、同期・非同期コピーの clone:"auto" を "never" 化し、
-//           copy-root-file-sync.js の FICLONE EACCES を unsupported-platform 扱いへ揃える
-const SYNC_CLONE_ERR_OLD = /(\[\s*"ENOTSUP",\s*"EOPNOTSUPP",\s*"ENOSYS",\s*"EXDEV",\s*"EINVAL"\s*\]\.includes\(code \?\? ""\))(\s*\?\s*"unsupported-platform")/;
-const SYNC_CLONE_ERR_DONE = /startsWith\("FICLONE:"\)/;
-const SYNC_NATIVE_CALL_OLD = /copied = nativeCopy\(opened\.fd, parent\.fd, path\.basename\(target\.path\), clone, maxBytes !== undefined && Number\.isFinite\(maxBytes\) \? maxBytes : undefined\);/;
-const SYNC_NATIVE_CALL_DONE = /effectiveClone = clone === "auto"/;
+//           copy-root-file-sync.js / 各 minified バンドルの FICLONE EACCES を unsupported-platform 扱いへ揃える
+const SYNC_CLONE_ERR_OLD = /(\[\s*(["'`])ENOTSUP\2,\s*\2EOPNOTSUPP\2,\s*\2ENOSYS\2,\s*\2EXDEV\2,\s*\2EINVAL\2\s*\]\.includes\(([\w$]+)\s*\?\?\s*\2\2\))(\s*\?\s*\2unsupported-platform\2)/;
+const SYNC_CLONE_ERR_DONE = /__oaTermuxSyncCloneErr|startsWith\("FICLONE:"\)/;
+const SYNC_BIND_OLD = /([\w$]+)\.copyFileExclusiveSync\.bind\(\1\)/;
+const SYNC_BIND_DONE = /__oaSyncCloneWrap/;
 const ASYNC_NATIVE_CALL_OLD = /return await ([\w$]+)\.copyFileExclusive\(([\w$]+)\.handle\.fd,\s*([\w$]+),\s*([\w$]+),\s*\2\.clone,/;
 const ASYNC_NATIVE_CALL_DONE = /__oaTermuxClone/;
 
-// ---- F5a: @openclaw/fs-safe 0.28+ の Android 所有者・親グループ例外を glibc Node (linux) でも有効化
-const ANDROID_PLAT_OLD = /process\.platform (===|!==) "android"/g;
+// ---- F5a: @openclaw/fs-safe 0.28+ の Android 所有者・親グループ例外を glibc Node (linux) でも有効化（minified 対応）
+const ANDROID_PLAT_OLD = /process\.platform\s*(===|!==)\s*(["'`])android\2/g;
 const ANDROID_PLAT_DONE = /__oaIsAndroidTermux/;
 
 // ---- F5b: local-repository-*.mjs の SQLite staging 親ディレクトリ検証で Android システム階層を許可
@@ -376,29 +376,29 @@ for (const file of [...candidates].sort()) {
       // defines the native copy, but neither in the 0.21 shape (a code set, handled by F1) nor in the 0.24 shape
       console.log('NOMATCH ' + r + ' (native copy fallback in a form the patch does not know)'); problems++;
     }
-    // F1d: copy-root-file-sync.js の FICLONE EACCES & Termux auto -> never
+    // F1d: copy-root-file-sync.js および各 minified バンドルの FICLONE EACCES & Termux auto -> never
     if (s.includes('guarded synchronous file copy failed')) {
       if (SYNC_CLONE_ERR_DONE.test(s)) {
         found.classifier++; already++;
       } else if (SYNC_CLONE_ERR_OLD.test(s)) {
-        s = s.replace(SYNC_CLONE_ERR_OLD, '($1 || (code === "EACCES" && String(error?.message ?? "").startsWith("FICLONE:")))$2');
+        s = s.replace(new RegExp(SYNC_CLONE_ERR_OLD.source, 'g'), '($1 || (/* __oaTermuxSyncCloneErr */ $3 === "EACCES" && ((process.env.PREFIX || "").includes("com.termux") || (process.execPath || "").includes("com.termux"))))$4');
         found.classifier++; patched++;
         console.log((CHECK ? 'TODO ' : 'PATCHED ') + r + ' (sync copy: FICLONE EACCES -> unsupported-platform)');
       }
-      if (SYNC_NATIVE_CALL_DONE.test(s)) {
+      if (SYNC_BIND_DONE.test(s)) {
         already++;
-      } else if (SYNC_NATIVE_CALL_OLD.test(s)) {
-        s = s.replace(SYNC_NATIVE_CALL_OLD, 'const effectiveClone = clone === "auto" && ((process.env.PREFIX || "").includes("com.termux") || (process.execPath || "").includes("com.termux")) ? "never" : clone;\n            copied = nativeCopy(opened.fd, parent.fd, path.basename(target.path), effectiveClone, maxBytes !== undefined && Number.isFinite(maxBytes) ? maxBytes : undefined);');
+      } else if (SYNC_BIND_OLD.test(s)) {
+        s = s.replace(new RegExp(SYNC_BIND_OLD.source, 'g'), '((/* __oaSyncCloneWrap */ fn) => (a, b, c, d, e) => fn(a, b, c, d === "auto" && ((process.env.PREFIX || "").includes("com.termux") || (process.execPath || "").includes("com.termux")) ? "never" : d, e))($1.copyFileExclusiveSync.bind($1))');
         patched++;
         console.log((CHECK ? 'TODO ' : 'PATCHED ') + r + ' (sync copy: Termux auto -> never)');
       }
     }
     if (inFsSafe && found.classifier > classifierBefore) found.fssafe++;
-    // F5a: temp-workspace-ownership.js で Android 判定を Termux glibc Node にも拡張
+    // F5a: temp-workspace-ownership.js および各 worker バンドルで Android 判定を Termux glibc Node にも拡張
     if (s.includes('classifyTempWorkspaceOwner')) {
       if (ANDROID_PLAT_DONE.test(s)) {
         already++;
-      } else if (/process\.platform (===|!==) "android"/.test(s)) {
+      } else if (/process\.platform\s*(?:===|!==)\s*(["'`])android\1/.test(s)) {
         const helper = 'const __oaIsAndroidTermux = () => process.platform === "android" || (process.env.PREFIX || "").includes("com.termux") || (process.execPath || "").includes("com.termux");\n';
         s = helper + s.replace(ANDROID_PLAT_OLD, (_, op) => op === '===' ? '__oaIsAndroidTermux()' : '!__oaIsAndroidTermux()');
         patched++;
