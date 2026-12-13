@@ -1567,8 +1567,8 @@ if [ "\$_oa_found" = true ]; then
     fi
 fi
 unset _oa_found _oa_rest _oa_arg _oa_block _oa_skip _oa_next
-_OA_COMPAT="\$HOME/.openclaw-android/lib/glibc-compat.js"
-[ -s "\$_OA_COMPAT" ] || _OA_COMPAT="\$HOME/.openclaw-android/patches/glibc-compat.js"
+_OA_COMPAT="${BIN_DIR%/bin}/lib/glibc-compat.js"
+[ -s "\$_OA_COMPAT" ] || _OA_COMPAT="${BIN_DIR%/bin}/patches/glibc-compat.js"
 if [ -f "\$_OA_COMPAT" ]; then
     case "\${NODE_OPTIONS:-}" in
         *glibc-compat.js*) ;;
