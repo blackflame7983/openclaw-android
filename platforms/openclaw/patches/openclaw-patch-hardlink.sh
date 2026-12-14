@@ -124,6 +124,8 @@ if [ "${#SCAN_ROOTS[@]}" -gt 0 ]; then
         -e 'SQLite staging ancestor must not allow another user to replace its child' \
         -e 'LINUX_STANDARD_DIRS' \
         -e 'is writable by group or others and has no sticky bit' \
+        -e 'database page-cache warm failed' \
+        -e 'SQLite transcript archive verification failed for' \
         -e "$B3_BODY_MARK" -e '/proc/self/ns/pid' \
         "${SCAN_ROOTS[@]}" > "$HARDLINK_LIST" 2>/dev/null || true
 fi
@@ -220,6 +222,14 @@ const SNAP_BIN_DONE = /__oaTermuxBinDir/;
 // ---- F5d: tmp-openclaw-dir / 各種 worker の親ディレクトリ group-writable 検証で Android システム階層を許可
 const WRITABLE_ANCESTOR_OLD = /([\w$]+\.purpose\s*!==\s*(["'`])worker\2\s*&&\s*[\w$]+\?\.includes\(([\w$]+)\)\s*&&\s*([\w$]+)\.isDirectory\(\)\s*&&\s*!\4\.isSymbolicLink\(\))/;
 const WRITABLE_ANCESTOR_DONE = /__oaTermuxWritableAncestor/;
+
+// ---- F5e: Android/Termux では proc-safe の unmasked residency が取得できないため DB page-cache warm をスキップ
+const PAGE_CACHE_OLD = /(function warmGatewayDatabasePageCache\([^)]*\)\s*\{\s*if\s*\(\s*process\.platform\s*!==\s*(["'`])linux\2)/;
+const PAGE_CACHE_DONE = /__oaSkipTermuxPageCache/;
+
+// ---- F5f: コールドストレージ保存時の linkSync が Android で EACCES になるため、未存在時のみ renameSync へフォールバック
+const COLD_ARCHIVE_LINK_OLD = /try\s*\{\s*([\w$]+)\.linkSync\(\s*([\w$]+)\s*,\s*([\w$]+)\s*\)\s*\}\s*catch\s*\(\s*([\w$]+)\s*\)\s*\{\s*if\s*\(\s*!([\w$]+)\(\s*\4\s*,\s*(["'`])EEXIST\6\s*\)\s*\)\s*throw\s+\4\s*;?\s*\}/;
+const COLD_ARCHIVE_LINK_DONE = /__oaTermuxColdArchiveLink/;
 
 // ---- F4: the pid namespace inode of the gateway lock (OpenClaw 2026.10; see the header)
 const NS_OLD = /(?<!return )\b([\w$]+)\.statSync\((["'`])\/proc\/self\/ns\/pid\2, \{ bigint: (?:true|!0) \}\)\.ino\.toString\(\)/;
@@ -457,6 +467,30 @@ for (const file of [...candidates].sort()) {
         );
         patched++;
         console.log((CHECK ? 'TODO ' : 'PATCHED ') + r + ' (writable-ancestor: Android 0771 system dirs allowed)');
+      }
+    }
+    // F5e: Termux 環境では DB page-cache warm をスキップ（proc-safe の unmasked residency が Android で非対応のため）
+    if (s.includes('database page-cache warm failed')) {
+      if (PAGE_CACHE_DONE.test(s)) {
+        already++;
+      } else if (PAGE_CACHE_OLD.test(s)) {
+        s = s.replace(PAGE_CACHE_OLD,
+          '$1||/* __oaSkipTermuxPageCache */ ((process.env.PREFIX||"").includes("com.termux")||(process.execPath||"").includes("com.termux"))'
+        );
+        patched++;
+        console.log((CHECK ? 'TODO ' : 'PATCHED ') + r + ' (database page-cache warm: skip on Termux)');
+      }
+    }
+    // F5f: セッションコールドストレージのハードリンク公開が EACCES になる場合のみ renameSync へフォールバック
+    if (s.includes('SQLite transcript archive verification failed for')) {
+      if (COLD_ARCHIVE_LINK_DONE.test(s)) {
+        already++;
+      } else if (COLD_ARCHIVE_LINK_OLD.test(s)) {
+        s = s.replace(COLD_ARCHIVE_LINK_OLD,
+          'try{$1.linkSync($2,$3)}catch($4){if(/* __oaTermuxColdArchiveLink */ !$5($4,$6EEXIST$6)){if(["EACCES","EPERM","ENOTSUP","EOPNOTSUPP","ENOSYS"].includes($4?.code)){if(!$1.existsSync($3))$1.renameSync($2,$3)}else throw $4}}'
+        );
+        patched++;
+        console.log((CHECK ? 'TODO ' : 'PATCHED ') + r + ' (cold storage archive: linkSync EACCES -> renameSync fallback)');
       }
     }
     // F4
